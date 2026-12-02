@@ -1,18 +1,17 @@
 import { RootNavbar } from "components";
-import { Outlet, redirect } from "react-router";
+import { Outlet } from "react-router";
 import { getExistingUser, storeUserData } from "~/appwrite/auth";
 import { account } from "~/appwrite/client";
 
 export async function clientLoader() {
     try {
         const user = await account.get();
-        if (!user.$id) return redirect('/sign-in');
+        if (!user.$id) return null;
 
         const existingUser = await getExistingUser(user.$id);
         return existingUser?.$id ? existingUser : await storeUserData();
-    } catch (e) {
-        console.log('Error fetching user', e)
-        return redirect('/sign-in')
+    } catch {
+        return null;
     }
 }
 

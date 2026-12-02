@@ -12,14 +12,47 @@ import { useNavigate } from "react-router";
 import toast from "react-hot-toast";
 
 export const loader = async () => {
-    const response = await fetch("https://restcountries.com/v3.1/all?fields=name,flag,latlng,maps");
-    const data = await response.json();
-    return data.map((country: any) => ({
-        name: country.flag + " " + country.name.common,
-        coordinates: country.latlng,
-        value: country.name.common,
-        openStreetMap: country.maps?.openStreetMap
-    }));
+    const apiKey = process.env.RESTCOUNTRIES_API_KEY;
+    if (!apiKey) {
+        throw new Response("Set RESTCOUNTRIES_API_KEY in your server environment to load countries.", { status: 500 });
+    }
+
+    const countries: any[] = [];
+    let offset = 0;
+
+    while (true) {
+        const url = new URL("https://api.restcountries.com/countries/v5");
+        url.searchParams.set(
+            "response_fields",
+            "names.common,flag.emoji,coordinates.lat,coordinates.lng,links.open_street_maps"
+        );
+        url.searchParams.set("limit", "100");
+        url.searchParams.set("offset", String(offset));
+
+        const response = await fetch(url, {
+            headers: { Authorization: `Bearer ${apiKey}` }
+        });
+        const result = await response.json();
+        const page = result?.data?.objects;
+
+        if (!response.ok || !Array.isArray(page)) {
+            const message = result?.errors?.[0]?.message ?? `Country lookup failed with status ${response.status}.`;
+            throw new Response(message, { status: 502 });
+        }
+
+        countries.push(...page);
+        if (!result.data.meta?.more || page.length === 0) break;
+        offset += page.length;
+    }
+
+    return countries
+        .filter((country) => typeof country.names?.common === "string")
+        .map((country) => ({
+            name: `${country.flag?.emoji ?? ""} ${country.names.common}`.trim(),
+            coordinates: [country.coordinates?.lat ?? 0, country.coordinates?.lng ?? 0],
+            value: country.names.common,
+            openStreetMap: country.links?.open_street_maps
+        }));
 }
 
 const CreateTrips = ({ loaderData }: Route.ComponentProps) => {
@@ -68,26 +101,28 @@ const CreateTrips = ({ loaderData }: Route.ComponentProps) => {
             return;
         };
 
-        let user;
+        let jwt: string;
         try {
-            user = await account.get();
+            const user = await account.get();
+            if (!user.$id) {
+                toast.error("Please sign in again.");
+                setLoading(false);
+                return;
+            }
+            jwt = (await account.createJWT()).jwt;
         } catch (error) {
-            toast.error("User not authenticated");
-            console.error('User not authenticated');
+            toast.error("Please sign in again.");
+            console.error('Could not create an Appwrite session token:', error);
+            setLoading(false);
             return;
         }
-        if (!user.$id) {
-            toast.error("User not authenticated");
-            console.error('User not authenticated');
-            return;
-        };
-
 
         try {
             const response = await fetch('/api/create-trip', {
                 method: "POST",
                 headers: {
-                    'Content-Type': "application/json"
+                    'Content-Type': "application/json",
+                    Authorization: `Bearer ${jwt}`
                 },
                 body: JSON.stringify({
                     country: formData.country,
@@ -95,11 +130,19 @@ const CreateTrips = ({ loaderData }: Route.ComponentProps) => {
                     travelStyle: formData.travelStyle,
                     interests: formData.interest,
                     budget: formData.budget,
-                    groupType: formData.groupType,
-                    userId: user.$id
+                    groupType: formData.groupType
                 })
             });
-            const result: CreateTripResponse = await response.json();
+            const responseText = await response.text();
+            let result: CreateTripResponse;
+            try {
+                result = JSON.parse(responseText) as CreateTripResponse;
+            } catch {
+                result = {
+                    status: response.status,
+                    message: responseText || "The server returned an empty response."
+                };
+            }
             if (!response.ok) {
                 toast.error(result.message || "Failed to create trip");
                 setLoading(false);

@@ -4,7 +4,7 @@ import type { Route } from './+types/dashboard';
 import { useRouteLoaderData } from 'react-router';
 import { getTripsByTravelStyle, getUserGrowthPerDay, getUsersAndTripsStats } from '~/appwrite/dashboard';
 import { getAllTrips } from '~/appwrite/trips';
-import { parseTripData } from '~/lib/utils';
+import { getTripImageUrls, parseTripData } from '~/lib/utils';
 import { Category, ChartComponent,  ColumnSeries, DataLabel, Inject, SeriesCollectionDirective, SeriesDirective, SplineAreaSeries, Tooltip } from '@syncfusion/ej2-react-charts';
 import { tripXAxis, tripyAxis, userXAxis, useryAxis } from '~/constants';
 import { ColumnDirective, ColumnsDirective, GridComponent } from '@syncfusion/ej2-react-grids';
@@ -29,7 +29,7 @@ export const clientLoader = async () => {
   const allTrips = trips.allTrips.map(({$id , tripDetails, imageUrls}) => ({
     id: $id, 
     ...parseTripData(tripDetails), 
-    imageUrls: imageUrls ?? []
+    imageUrls: getTripImageUrls(tripDetails, imageUrls)
   }));
 
   const mappedUsers: UsersItineraryCount[] = allUsers.users.map((user) => ({

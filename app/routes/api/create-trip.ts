@@ -1,18 +1,48 @@
 import { GoogleGenAI } from '@google/genai';
-import { ID } from 'appwrite';
+import { Account, Client, ID, Query, TablesDB } from 'appwrite';
 import { data, type ActionFunctionArgs } from 'react-router';
-import { appwriteConfig, tablesDB } from '~/appwrite/client';
+import { appwriteConfig } from '~/appwrite/client';
 import { createProduct } from '~/lib/stripe';
 import { parseMarkdownToJson, parseTripData } from '~/lib/utils';
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { country, numberOfDays, travelStyle, interests, budget, groupType, userId } = await request.json();
-
-
-  const genAI = new GoogleGenAI({});
-  const unsplashApiKey = process.env.UNSPLASH_ACCESS_KEY;
-
   try {
+    const jwt = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    if (!jwt) {
+      return data({ message: 'Sign in again before creating a trip.' }, { status: 401 });
+    }
+
+    const requestBody = await request.json();
+    const { country, numberOfDays, travelStyle, interests, budget, groupType } = requestBody;
+    if (!country || !numberOfDays || !travelStyle || !interests || !budget || !groupType) {
+      return data({ message: 'Please provide all trip details.' }, { status: 400 });
+    }
+
+    const appwriteClient = new Client()
+      .setEndpoint(appwriteConfig.endPointUrl)
+      .setProject(appwriteConfig.projectId)
+      .setJWT(jwt);
+    const account = new Account(appwriteClient);
+    const tablesDB = new TablesDB(appwriteClient);
+    const currentUser = await account.get();
+
+    const profiles = await tablesDB.listRows({
+      databaseId: appwriteConfig.databaseId,
+      tableId: appwriteConfig.userTableId,
+      queries: [Query.equal('accountId', currentUser.$id), Query.limit(1)]
+    });
+    if (profiles.rows[0]?.status !== 'admin') {
+      return data({ message: 'Only an admin can create trips.' }, { status: 403 });
+    }
+
+    const geminiApiKey = process.env.GEMINI_API_KEY;
+    const model = process.env.GEMINI_API_MODEL;
+    const unsplashApiKey = process.env.UNSPLASH_ACCESS_KEY;
+    if (!geminiApiKey || !model || !unsplashApiKey || !process.env.STRIPE_SECRET_KEY) {
+      return data({ message: 'A required server API key or model setting is missing. Check the server environment.' }, { status: 500 });
+    }
+
+    const genAI = new GoogleGenAI({ apiKey: geminiApiKey });
     const prompt = `
         Generate a ${numberOfDays}-day travel itinerary for ${country} based on the following user information:
         Budget: '${budget}'
@@ -61,10 +91,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         ]
     }`;
 
-    const model = process.env.GEMINI_API_MODEL;
-    if (!model) {
-      throw new Error("GEMINI_API_MODEl is not defined in env varibale.")
-    }
     const textResult = await genAI.models.generateContent({
       model: model,
       contents: prompt
@@ -72,12 +98,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     if (!textResult || !textResult.text) {
       console.log("Gemini returned empty result");
-      return data({ status: 500, message: "Failed to generate itinerary: AI retruned no contents." })
+      return data({ message: 'Gemini returned an empty itinerary.' }, { status: 502 });
     };
 
-    // const trip = JSON.parse(textResult.text);
-    const trip = parseMarkdownToJson(textResult.text);
-    console.log("typeof trips content come from the ai ", typeof trip)
+    const trip = parseMarkdownToJson(textResult.text) as Trip | null;
+    if (!trip || typeof trip.estimatedPrice !== 'string') {
+      return data({ message: 'Gemini returned an itinerary in an unexpected format. Try again.' }, { status: 502 });
+    }
 
     let imageUrls: string[] = [];
 
@@ -89,7 +116,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
       if (!imageResponse.ok) {
         console.warn(`Unsplash API failed with status: ${imageResponse.status}`);
-        return data({ message: "Failed to fetch destination images.", status: 502 });
+        return data({ message: 'Unsplash could not load destination images.' }, { status: 502 });
       }
 
       const imageData = await imageResponse.json();
@@ -97,28 +124,45 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       if (imageData.results && Array.isArray(imageData.results)) {
         imageUrls = imageData.results
           .slice(0, 4)
-          .map((result: any) => result.urls?.regular || null)
+          .map((result: any) => result.urls?.regular)
+          .filter((url: unknown): url is string => {
+            if (typeof url !== 'string' || url.length > 2000) return false;
+            try {
+              return new URL(url).protocol === 'https:';
+            } catch {
+              return false;
+            }
+          });
       };
 
     } catch (fetchError) {
       console.error("Network error fetching images", fetchError);
-      return data({ message: "Network error while fetching images.", status: 503 });
+      return data({ message: 'Network error while fetching destination images.' }, { status: 503 });
     }
 
+    if (imageUrls.length === 0) {
+      return data({ message: 'Unsplash returned no valid destination images. Please try again.' }, { status: 502 });
+    }
 
     const result = await tablesDB.createRow({
       databaseId: appwriteConfig.databaseId,
       tableId: appwriteConfig.tripTableId,
       rowId: ID.unique(),
       data: {
-        tripDetails: JSON.stringify(trip),
-        imageUrls,
-        userId,
+        tripDetails: JSON.stringify({ ...trip, imageUrls }),
+        imageUrls: imageUrls[0],
+        userId: currentUser.$id,
       }
     });
 
-    const tripDetail = parseTripData(result.tripDetails) as Trip;
-    const tripPrice = parseInt(tripDetail.estimatedPrice.replace('$', ''), 10);
+    const tripDetail = parseTripData(result.tripDetails);
+    if (!tripDetail || typeof tripDetail.estimatedPrice !== 'string') {
+      throw new Error('The generated trip could not be read from the database. Please try again.');
+    }
+    const tripPrice = Number(tripDetail.estimatedPrice.replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(tripPrice) || tripPrice <= 0) {
+      throw new Error('Gemini returned an invalid estimated trip price.');
+    }
     const paymentLink = await createProduct(
       tripDetail.name, 
       tripDetail.description, 
@@ -126,8 +170,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       tripPrice, 
       result.$id
     ); 
-    console.log("paymentlink after crete the produt", paymentLink)
-
     await tablesDB.updateRow({
       databaseId: appwriteConfig.databaseId, 
       tableId: appwriteConfig.tripTableId,
@@ -137,11 +179,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
     })
 
-    return data({ status: 201, id: result.$id });
-    // return data({stauts: 201})
+    return data({ id: result.$id }, { status: 201 });
 
   } catch (e) {
-    console.error("Error generatin travel plan: ", e)
+    console.error('Error generating travel plan:', e);
+    const message = e instanceof Error ? e.message : 'Unexpected error while creating the trip.';
+    const status = typeof e === 'object' && e !== null && 'code' in e && (e.code === 401 || e.code === 403)
+      ? e.code
+      : 500;
+    return data({ message }, { status });
   }
 }
 

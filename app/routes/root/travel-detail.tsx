@@ -3,7 +3,7 @@ import React from 'react'
 import { Link } from 'react-router'
 import type { Route } from './+types/travel-detail'
 import { getAllTrips, getTripById } from '~/appwrite/trips'
-import { getFirstWord, parseTripData } from '~/lib/utils'
+import { getFirstWord, getTripImageUrls, parseTripData } from '~/lib/utils'
 import { ButtonComponent, ChipDirective, ChipListComponent, ChipsDirective } from '@syncfusion/ej2-react-buttons'
 
 export const loader = async ({ params }: Route.LoaderArgs) => {
@@ -20,7 +20,7 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
     allTrips: trips.allTrips.map(({ $id, tripDetails, imageUrls }) => ({
       id: $id,
       ...parseTripData(tripDetails),
-      imageUrls: imageUrls ?? []
+      imageUrls: getTripImageUrls(tripDetails, imageUrls)
     }))
   };
 }

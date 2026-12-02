@@ -1,8 +1,7 @@
 import React, { useState } from 'react'
 import type { Route } from './+types/travel-page'
-import { getUser } from '~/appwrite/auth';
 import { getAllTrips } from '~/appwrite/trips';
-import { parseTripData } from '~/lib/utils';
+import { getTripImageUrls, parseTripData } from '~/lib/utils';
 import { Link, useSearchParams } from 'react-router';
 import { ButtonComponent } from '@syncfusion/ej2-react-buttons';
 import { FeaturedDestination, Header, Tripcard } from 'components';
@@ -14,16 +13,13 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   const page = parseInt(url.searchParams.get('page') || "1");
   const offset = (page - 1) * limit;
 
-  const [user, { allTrips, total }] = await Promise.all([
-    getUser(),
-    getAllTrips(limit, offset)
-  ]);
+  const { allTrips, total } = await getAllTrips(limit, offset);
 
   return {
     trips: allTrips.map(({ $id, tripDetails, imageUrls }) => ({
       id: $id,
       ...parseTripData(tripDetails),
-      imageUrls: imageUrls ?? []
+      imageUrls: getTripImageUrls(tripDetails, imageUrls)
     })),
     total
   };

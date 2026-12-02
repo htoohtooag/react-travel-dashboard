@@ -7,7 +7,7 @@ const RootNavbar = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const params = useParams();
-    const user = useLoaderData();
+    const user = useLoaderData() as { status?: string; imageUrl?: string } | null | undefined;
 
     const handleLogout = async () => {
         await logoutUser();
@@ -23,16 +23,22 @@ const RootNavbar = () => {
                     <h1>Tourvisto</h1>
                 </Link>
                 <aside>
-                    {user.status === 'admin' && (
+                    {user?.status === 'admin' && (
                         <Link to="/dashboard" className={cn('text-base font-normal text-white', { "text-dark-100": location.pathname.startsWith('/travel') })}>
                             Admin Panel
                         </Link>
                     )}
 
-                    <img src={user?.imageUrl || '/assets/images/david.wepb'} alt="user" referrerPolicy="no-referrer" />
-                    <button onClick={handleLogout} className='cursor-pointer'>
-                        <img src="/assets/icons/logout.svg" alt="logout" className='size-6 rotate-180' />
-                    </button>
+                    {user ? (
+                        <>
+                            <img src={user.imageUrl || '/assets/images/david.wepb'} alt="user" referrerPolicy="no-referrer" />
+                            <button onClick={handleLogout} className='cursor-pointer'>
+                                <img src="/assets/icons/logout.svg" alt="logout" className='size-6 rotate-180' />
+                            </button>
+                        </>
+                    ) : (
+                        <Link to="/sign-in" className="text-base font-normal text-white">Sign in</Link>
+                    )}
                 </aside>
             </header>
         </nav>

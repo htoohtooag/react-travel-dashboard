@@ -49,6 +49,21 @@ export function parseTripData(jsonString: string): Trip | null {
     }
 }
 
+export function getTripImageUrls(tripDetails: string | null | undefined, storedImageUrls: unknown): string[] {
+    const tripImages = typeof tripDetails === "string"
+        ? parseTripData(tripDetails)?.imageUrls
+        : null;
+    const imageValue = Array.isArray(tripImages) && tripImages.length > 0
+        ? tripImages
+        : storedImageUrls;
+
+    if (Array.isArray(imageValue)) {
+        return imageValue.filter((url): url is string => typeof url === "string" && url.length > 0);
+    }
+
+    return typeof imageValue === "string" && imageValue.length > 0 ? [imageValue] : [];
+}
+
 export function getFirstWord(input: string = ""): string {
     return input.trim().split(/\s+/)[0] || "";
 }

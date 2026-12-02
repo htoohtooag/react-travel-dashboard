@@ -3,10 +3,10 @@ import { Header, InfoPill, Tripcard } from 'components';
 import { allTrips } from '~/constants';
 import type { Route } from "./+types/trip-detail";
 import { getAllTrips, getTripById } from '~/appwrite/trips';
-import { cn, getFirstWord, parseTripData } from '~/lib/utils';
+import { cn, getFirstWord, getTripImageUrls, parseTripData } from '~/lib/utils';
 
 
-export const loader = async ({ params }: Route.LoaderArgs) => {
+export const clientLoader = async ({ params }: Route.ClientLoaderArgs) => {
     const { tripId } = params;
     if (!tripId) throw new Error("Trip id is required");
 
@@ -19,7 +19,7 @@ export const loader = async ({ params }: Route.LoaderArgs) => {
         allTrips: trips.allTrips.map(({ $id, tripDetails, imageUrls }) => ({
             id: $id,
             ...parseTripData(tripDetails),
-            imageUrls: imageUrls || []
+            imageUrls: getTripImageUrls(tripDetails, imageUrls)
         }))
     };
 }
@@ -28,7 +28,7 @@ const TripDetial = ({ loaderData }: Route.ComponentProps) => {
     
     const { trip: tripData, allTrips: allTripsDate } = loaderData;
 
-    const imageUrls = tripData?.imageUrls;
+    const imageUrls = getTripImageUrls(tripData?.tripDetails, tripData?.imageUrls);
     const parsedTrip = parseTripData(tripData?.tripDetails);
 
     const {

@@ -3,7 +3,7 @@ import { Header, Tripcard } from 'components'
 import React, { useState } from 'react'
 import type { Route } from './+types/trips'
 import { getAllTrips } from '~/appwrite/trips'
-import { parseTripData } from '~/lib/utils'
+import { getTripImageUrls, parseTripData } from '~/lib/utils'
 import { useSearchParams } from 'react-router'
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
@@ -18,7 +18,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
         trips: allTrips.map(({ $id, tripDetails, imageUrls }) => ({
             id: $id,
             ...parseTripData(tripDetails),
-            imageUrls: imageUrls ?? []
+            imageUrls: getTripImageUrls(tripDetails, imageUrls)
         })),
         total
     }
